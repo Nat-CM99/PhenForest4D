@@ -1,0 +1,47 @@
+---
+title: "PhenForest4D: spectral pipeline"
+output: html_document
+---
+
+Vegetation indices (13 RGB, 16 multispectral; formulas as in the vegetation index table of the article) extracted per tree as the median within a 1 m circular buffer around each centroid of the experimental grid. Multispectral bands are digital numbers (scale 65535). The blue band required by SIPI is taken from the RGB orthomosaic, resampled to the multispectral grid.
+
+## Packages and functions
+
+```{r setup, include=FALSE}
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+pacman::p_load(terra)
+invisible(lapply(list.files("R", "\\.R$", full.names = TRUE), source))
+```
+
+## Paths and parameters
+
+```{r}
+root <- "."
+grid_file <- file.path(root, "data/spectral/grid.gpkg")
+id <- "plot"
+radius <- 1
+L <- 0.5
+rgb_file <- file.path(root, "data/spectral/RGB.tif")
+multi_files <- file.path(root, "data/spectral", c(green = "GREEN.tif", red = "RED.tif", red_edge = "RED_EDGE.tif", nir = "NIR.tif"))
+names(multi_files) <- c("green", "red", "red_edge", "nir")
+out <- file.path(root, "02_processing/spectral")
+```
+
+## Vegetation indices
+
+```{r}
+dir.create(out, recursive = TRUE, showWarnings = FALSE)
+grid <- vect(grid_file); roi <- buffer(aggregate(grid), 5)
+rgb <- read_rgb(rgb_file, roi); multi <- read_multispectral(multi_files, roi); multi$blue <- blue_to_multispectral(rgb, multi)
+vis <- list(rgb = vi_rgb(rgb), multi = vi_multispectral(multi, L))
+for (n in names(vis)) writeRaster(vis[[n]], file.path(out, paste0("vi_", n, ".tif")), overwrite = TRUE, datatype = "FLT4S", gdal = "COMPRESS=DEFLATE")
+```
+
+## Tree-level extraction
+
+```{r}
+crowns <- crown_buffers(grid, id, radius)
+vi <- merge(extract_vi(vis$rgb, crowns, "rgb"), extract_vi(vis$multi, crowns, "multi"), by = "id")
+names(vi)[1] <- id
+write.csv2(vi, file.path(out, "vi_tree.csv"), row.names = FALSE)
+```

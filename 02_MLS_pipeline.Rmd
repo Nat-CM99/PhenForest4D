@@ -1,0 +1,142 @@
+---
+title: "PhenForest4D: MLS and MLS+UAS-LiDAR pipeline"
+output: html_document
+---
+
+Individual-tree processing of MLS and combined MLS+UAS-LiDAR point clouds: preprocessing, instance segmentation (3DFin per planting row + post-segmentation filters), semantic segmentation (FSCT + TreeLS + filters into stem, branches and crown), QSM (TreeQSM + ITSMe, AdTree + lidUrb), crown metrics and angular stem metrics. Metric names follow Supplementary Material S2. For the combined dataset, place the merged MLS+UAS-LiDAR cloud in `cloud`.
+
+## Packages and functions
+
+rLiDAR depends on `rgeos`, archived on CRAN. The setup chunk installs `rgeos` 0.6-4 from the archive, which works on R ≤ 4.4; on R ≥ 4.5 it must be compiled from source against the `sp` 2.1-4 headers, with `findVarInFrame` mapped to `R_getVarEx` in `src/rgeos.h`.
+
+```{r setup, include=FALSE}
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+if (!requireNamespace("rgeos", quietly = TRUE)) remotes::install_version("rgeos", "0.6-4")
+gh <- c("lmterryn/ITSMe", "tiagodc/TreeLS", "Blecigne/lidUrb", "lucasbielak/ForestClassR", "carlos-alberto-silva/rLiDAR")
+gh <- gh[!vapply(basename(gh), requireNamespace, TRUE, quietly = TRUE)]
+for (g in gh) pacman::p_install_gh(g)
+pacman::p_load(parallel, rgl, stringr, lidR, sf, future, TreeLS, dplyr, tidyr, data.table, ITSMe, lidUrb, reticulate, ForestClassR, terra, Morpho, lmom)
+setup_env("ForestClassR")
+if (!py_module_available("jakteristics")) py_install("jakteristics", pip = TRUE)
+invisible(lapply(list.files("R", "\\.R$", full.names = TRUE), source))
+```
+
+## Paths and parameters
+
+External tools: 3DFin (Python package, see `Tutorial de instalação 3DFin.txt`), MATLAB (TreeQSM) and AdTree.
+
+```{r}
+root <- "."
+cloud <- file.path(root, "data/MLS")
+rows_file <- file.path(root, "data/geo/fileiras.shp")
+aoi_file <- file.path(root, "data/geo/aoi.gpkg")
+fin_cmd <- "3DFin"
+fin_params <- file.path(root, "3DFin/3DFinconfig.ini")
+matlab <- "matlab"
+adtree <- file.path(root, "AdTree/bin/AdTree.exe")
+pre <- file.path(root, "01_preprocessing/MLS")
+proc <- file.path(root, "02_processing/MLS")
+trees <- file.path(proc, "trees")
+db <- file.path(root, "03_databases/MLS")
+rot_m <- matrix(c(0.5087889, 0.86088097, -0.004204961, 0, -0.1488606, 0.09278676, 0.984495163, 0, 0.8479236, -0.50027436, 0.175360143, 0, 0, 0, 0, 1), 4, byrow = TRUE)
+workers <- min(detectCores() - 1, 8)
+plan(multisession, workers = workers); set_lidr_threads(workers)
+```
+
+## Preprocessing
+
+```{r}
+tiles <- file.path(pre, "tiles"); dir.create(tiles, recursive = TRUE, showWarnings = FALSE)
+ctg <- readLAScatalog(cloud)
+opt_output_files(ctg) <- file.path(tiles, "tile_{XLEFT}_{YBOTTOM}"); opt_chunk_buffer(ctg) <- 0; opt_chunk_size(ctg) <- 10
+ctg <- catalog_retile(ctg)
+las_check(ctg)
+res_pre <- preprocess_point_cloud(readLAScatalog(tiles), pre, ground_filter = csf(class_threshold = 0.1), res = 0.5)
+ctg <- readLAScatalog(file.path(pre, "LAS_norm"))
+st_write(data.frame(filename = ctg$filename, geometry = st_geometry(ctg$geometry)), file.path(pre, "tiles.gpkg"), append = FALSE)
+```
+
+Ground classifier test (optional, run before preprocessing):
+
+```{r eval=FALSE}
+ctg <- readLAScatalog(tiles)
+xy <- unname(colMeans(st_coordinates(st_centroid(ctg$geometry))))
+las <- classify_ground(clip_circle(ctg, xy[1], xy[2], radius = 10), csf(class_threshold = 0.1))
+plot(las, color = "Classification", size = 0.6, bg = "white")
+```
+
+Crop DSM, DTM and CHM to the area of interest and summarize (optional):
+
+```{r eval=FALSE}
+stats <- crop_raster_stats(list.files(pre, "^mosaic_.*\\.tif$", full.names = TRUE), vect(aoi_file), file.path(pre, "crop"), "MLS")
+```
+
+## Instance segmentation
+
+Planting rows (delineated in QGIS over the CHM) are clipped, segmented with 3DFin and refined with the post-segmentation filters: Euclidean distance (`min_dist`), vertical continuity (`min_density`), relative density (`rel_density`) and relative size (`min_height`).
+
+```{r}
+rows <- st_read(rows_file, quiet = TRUE)
+clip_planting_rows(readLAScatalog(file.path(pre, "LAS_norm")), rows, file.path(proc, "rows"), plot = TRUE, rot_m = rot_m)
+run_3dfin(list.files(file.path(proc, "rows"), "\\.laz$", full.names = TRUE), file.path(proc, "3DFin"), fin_params, fin_cmd)
+fin <- read_3dfin_results(list.files(file.path(proc, "3DFin"), "dbh_and_heights.*\\.txt$", full.names = TRUE))
+write.csv2(fin, file.path(proc, "3DFin_results.csv"), row.names = FALSE)
+loc <- refine_instance_segmentation(list.files(file.path(proc, "3DFin"), "tree_ID_dist_axes.*\\.las$", full.names = TRUE), file.path(trees, "raw"), rot_m = rot_m,
+  min_dist = 1.15, min_density = 0.001, rel_density = 2, min_height = 3.5, id_col = "tree_ID", plot_rows = TRUE, plot_trees = TRUE)
+```
+
+## Semantic segmentation
+
+FSCT (via ForestClassR) classifies leaf and wood; TreeLS refines the stem after a nearest-neighbor filter; crown points above `1 - crown_rel` of tree height are kept; wood points that are not stem, or stem points farther than `max_dist` from the stem center, become branches. Output classes in `UserData`: 1 stem, 2 branches, 3 crown, 9 other. `filtered` holds stem + crown (lower branches removed).
+
+```{r}
+files <- str_sort(list.files(file.path(trees, "raw"), "\\.laz$", full.names = TRUE), numeric = TRUE)
+run_semantic_segmentation(files, trees, crown_rel = 0.65, max_dist = 0.5, plot = TRUE)
+```
+
+## QSM
+
+TreeQSM runs in MATLAB on the filtered trees (`.las`); ITSMe then derives cloud and QSM metrics.
+
+```{r}
+las_dir <- file.path(trees, "filtered_las")
+laz_to_las(list.files(file.path(trees, "filtered"), "\\.laz$", full.names = TRUE), las_dir)
+run_treeqsm(file.path(root, "TreeQSM"), file.path(proc, "TreeQSM"), las_dir, matlab)
+treeqsm <- compile_treeqsm(file.path(proc, "TreeQSM"))
+itsme <- itsme_metrics(sort(list.files(las_dir, "\\.las$", full.names = TRUE)), list.files(file.path(proc, "TreeQSM"), "\\.mat$", full.names = TRUE),
+  file.path(proc, "ITSMe"), plot = FALSE, r2 = 0.01, slice_thickness = 0.1)
+```
+
+AdTree reconstructs the same trees; lidUrb derives the QSM metrics.
+
+```{r}
+las_to_xyz(list.files(las_dir, "\\.las$", full.names = TRUE), file.path(trees, "filtered_xyz"))
+run_adtree(adtree, file.path(trees, "filtered_xyz"), file.path(proc, "AdTree/meshes"))
+adt <- adtree_metrics(list.files(file.path(proc, "AdTree/meshes"), "branches.*\\.obj$", full.names = TRUE), file.path(proc, "AdTree"))
+```
+
+## Crown, stem and branch metrics
+
+```{r}
+dir.create(file.path(proc, "crown_metrics"), showWarnings = FALSE); dir.create(file.path(proc, "stem_metrics"), showWarnings = FALSE)
+crown <- crown_metrics_mls(sort(list.files(file.path(trees, "filtered"), "\\.laz$", full.names = TRUE)), file.path(proc, "crown_metrics"), plot = FALSE)
+stem <- stem_branch_metrics(sort(list.files(file.path(trees, "segmented"), "\\.laz$", full.names = TRUE)), file.path(proc, "stem_metrics"), n_slices = 12)
+```
+
+## Tree database
+
+```{r}
+rd <- function(f) if (file.exists(f)) mutate(read.csv2(f), id = as.character(id)) else data.frame(id = character())
+m <- st_as_sf(mutate(read.csv2(file.path(trees, "raw/tree_location.csv")), id = as.character(id)), coords = c("X", "Y"), crs = st_crs(readLAScatalog(cloud)))
+for (f in file.path(proc, c("TreeQSM/TreeQSM.csv", "ITSMe/ITSMe+TreeQSM.csv", "AdTree/AdTree.csv", "crown_metrics/crown_metrics.csv", "stem_metrics/stem_branch_metrics.csv"))) m <- left_join(m, rd(f), by = "id")
+dir.create(db, recursive = TRUE, showWarnings = FALSE)
+st_write(m, file.path(db, "metrics_MLS_points.gpkg"), append = FALSE)
+write.csv2(st_drop_geometry(m), file.path(db, "metrics_MLS.csv"), row.names = FALSE)
+```
+
+## Intersection with experimental plots (optional)
+
+```{r eval=FALSE}
+plots <- st_read(file.path(root, "data/plots.gpkg")); names(plots) <- c("plot", "geom"); st_geometry(plots) <- "geom"
+st_write(st_intersection(plots, st_transform(m, st_crs(plots))), file.path(db, "metrics_MLS_plots.gpkg"), append = FALSE)
+```

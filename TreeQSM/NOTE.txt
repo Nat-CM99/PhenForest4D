@@ -1,0 +1,1 @@
+No path needs to be edited: Inicial.m adds the src folder to the MATLAB path automatically.
