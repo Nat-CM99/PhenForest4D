@@ -3,7 +3,7 @@ title: "PhenForest4D: UAS-LiDAR pipeline"
 output: html_document
 ---
 
-Individual-tree processing of UAS-LiDAR point clouds: preprocessing (DTM, DSM, CHM), instance segmentation (LMF + silva2016) and crown metrics (lidR, rLiDAR, lidUrb, ITSMe). Metric names follow Supplementary Material S2.
+Individual-tree processing of UAS-LiDAR point clouds: preprocessing (DTM, DSM, CHM), instance segmentation (LMF + silva2016) and crown metrics (lidR, rLiDAR, lidUrb, ITSMe).
 
 ## Packages and functions
 
@@ -11,12 +11,11 @@ rLiDAR depends on `rgeos`, archived on CRAN. The setup chunk installs `rgeos` 0.
 
 ```{r setup, include=FALSE}
 if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
-if (!requireNamespace("rgeos", quietly = TRUE)) remotes::install_version("rgeos", "0.6-4")
+installed <- function(p) nzchar(system.file(package = p))
+if (!installed("rgeos")) remotes::install_version("rgeos", "0.6-4")
 gh <- c("lmterryn/ITSMe", "carlos-alberto-silva/rLiDAR", "Blecigne/lidUrb")
-gh <- gh[!vapply(basename(gh), requireNamespace, TRUE, quietly = TRUE)]
-for (g in gh) pacman::p_install_gh(g)
-pacman::p_load(parallel, rgl, lidR, sf, future, dplyr, data.table, lidUrb, terra, ITSMe, lmom, reticulate)
-if (!py_module_available("jakteristics")) py_install("jakteristics", pip = TRUE)
+for (g in gh[!vapply(basename(gh), installed, TRUE)]) pacman::p_install_gh(g)
+pacman::p_load(parallel, rgl, lidR, sf, future, dplyr, data.table, lidUrb, terra, ITSMe, lmom)
 invisible(lapply(list.files("R", "\\.R$", full.names = TRUE), source))
 ```
 
@@ -64,7 +63,7 @@ stats <- crop_raster_stats(list.files(pre, "^mosaic_.*\\.tif$", full.names = TRU
 
 ## Instance segmentation
 
-Treetops by local maximum filter (LMF) with a variable window, then segmentation with silva2016 seeded by the treetops (parameters in Supplementary Material S1).
+Treetops by local maximum filter (LMF) with a variable window, then segmentation with silva2016 seeded by the treetops.
 
 ```{r}
 ctg <- readLAScatalog(file.path(pre, "LAS_norm"))
@@ -87,12 +86,17 @@ ctg <- segment_trees_silva2016(ctg, chm, ws, max_cr_factor, exclusion, seg)
 
 ## Crown metrics
 
+The crown is the upper `crown_rel` fraction of the tree height.
+
 ```{r}
-las <- clip_roi(readLAScatalog(file.path(seg, "tiles")), st_read(aoi_file, quiet = TRUE))
+ctg <- readLAScatalog(file.path(seg, "tiles"))
+las <- clip_roi(ctg, match_crs(st_read(aoi_file, quiet = TRUE), ctg))
 crown_uas <- crown_metrics_uas(las, met, crown_rel = 0.65, plot = FALSE)
 ```
 
 ## Intersection with experimental plots (optional)
+
+Requires a polygon layer of the experimental plots (`data/plots.gpkg`, not part of the test dataset) with a single attribute, the plot identifier.
 
 ```{r eval=FALSE}
 plots <- st_read(file.path(root, "data/plots.gpkg")); names(plots) <- c("plot", "geom"); st_geometry(plots) <- "geom"

@@ -3,7 +3,7 @@ title: "PhenForest4D: MLS and MLS+UAS-LiDAR pipeline"
 output: html_document
 ---
 
-Individual-tree processing of MLS and combined MLS+UAS-LiDAR point clouds: preprocessing, instance segmentation (3DFin per planting row + post-segmentation filters), semantic segmentation (FSCT + TreeLS + filters into stem, branches and crown), QSM (TreeQSM + ITSMe, AdTree + lidUrb), crown metrics and angular stem metrics. Metric names follow Supplementary Material S2. For the combined dataset, place the merged MLS+UAS-LiDAR cloud in `cloud`.
+Individual-tree processing of MLS and combined MLS+UAS-LiDAR point clouds: preprocessing, instance segmentation (3DFin per planting row + post-segmentation filters), semantic segmentation (FSCT + TreeLS + filters into stem, branches and crown), QSM (TreeQSM + ITSMe, AdTree + lidUrb), crown metrics and angular stem metrics. For the combined dataset, place the merged MLS+UAS-LiDAR cloud in `cloud`.
 
 ## Packages and functions
 
@@ -11,24 +11,23 @@ rLiDAR depends on `rgeos`, archived on CRAN. The setup chunk installs `rgeos` 0.
 
 ```{r setup, include=FALSE}
 if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
-if (!requireNamespace("rgeos", quietly = TRUE)) remotes::install_version("rgeos", "0.6-4")
+installed <- function(p) nzchar(system.file(package = p))
+if (!installed("rgeos")) remotes::install_version("rgeos", "0.6-4")
 gh <- c("lmterryn/ITSMe", "tiagodc/TreeLS", "Blecigne/lidUrb", "lucasbielak/ForestClassR", "carlos-alberto-silva/rLiDAR")
-gh <- gh[!vapply(basename(gh), requireNamespace, TRUE, quietly = TRUE)]
-for (g in gh) pacman::p_install_gh(g)
-pacman::p_load(parallel, rgl, stringr, lidR, sf, future, TreeLS, dplyr, tidyr, data.table, ITSMe, lidUrb, reticulate, ForestClassR, terra, Morpho, lmom)
-setup_env("ForestClassR")
-if (!py_module_available("jakteristics")) py_install("jakteristics", pip = TRUE)
+for (g in gh[!vapply(basename(gh), installed, TRUE)]) pacman::p_install_gh(g)
+pacman::p_load(parallel, rgl, stringr, lidR, sf, future, TreeLS, dplyr, tidyr, data.table, ITSMe, lidUrb, terra, Morpho, lmom)
+if (!reticulate::virtualenv_exists("ForestClassR")) ForestClassR::setup_env("ForestClassR")
 invisible(lapply(list.files("R", "\\.R$", full.names = TRUE), source))
 ```
 
 ## Paths and parameters
 
-External tools: 3DFin (Python package, see `Tutorial de instalação 3DFin.txt`), MATLAB (TreeQSM) and AdTree.
+External tools: 3DFin (`docs/install_3DFin.md`), MATLAB for TreeQSM (`docs/install_TreeQSM.md`) and AdTree (`docs/install_AdTree.md`). `rot_m` is the rgl view matrix used in the snapshots of the planting rows; `workers` sets the number of parallel lidR threads and MATLAB sessions.
 
 ```{r}
 root <- "."
 cloud <- file.path(root, "data/MLS")
-rows_file <- file.path(root, "data/geo/fileiras.shp")
+rows_file <- file.path(root, "data/geo/planting_rows.gpkg")
 aoi_file <- file.path(root, "data/geo/aoi.gpkg")
 fin_cmd <- "3DFin"
 fin_params <- file.path(root, "3DFin/3DFinconfig.ini")
@@ -87,7 +86,7 @@ loc <- refine_instance_segmentation(list.files(file.path(proc, "3DFin"), "tree_I
 
 ## Semantic segmentation
 
-FSCT (via ForestClassR) classifies leaf and wood; TreeLS refines the stem after a nearest-neighbor filter; crown points above `1 - crown_rel` of tree height are kept; wood points that are not stem, or stem points farther than `max_dist` from the stem center, become branches. Output classes in `UserData`: 1 stem, 2 branches, 3 crown, 9 other. `filtered` holds stem + crown (lower branches removed).
+FSCT (via ForestClassR) classifies vegetation and wood; TreeLS detects the stem twice, the second time on the noise-filtered cloud (nearest-neighbor filter) merged with the crown points; vegetation points in the upper `crown_rel` fraction of the tree height form the crown and those below it are labeled "other"; wood points that are not stem, and stem points farther than `max_dist` (m) from the stem centroid, become branches. Output classes in the `semantic` field: 1 stem, 2 branches, 3 crown, 9 other. `filtered` holds stem + crown (lower branches removed).
 
 ```{r}
 files <- str_sort(list.files(file.path(trees, "raw"), "\\.laz$", full.names = TRUE), numeric = TRUE)
@@ -96,37 +95,36 @@ run_semantic_segmentation(files, trees, crown_rel = 0.65, max_dist = 0.5, plot =
 
 ## QSM
 
-TreeQSM runs in MATLAB on the filtered trees (`.las`); ITSMe then derives cloud and QSM metrics.
+The filtered trees are exported as `.xyz` (input of TreeQSM and AdTree). TreeQSM runs in `workers` parallel MATLAB sessions; ITSMe then derives cloud and QSM metrics.
 
 ```{r}
-las_dir <- file.path(trees, "filtered_las")
-laz_to_las(list.files(file.path(trees, "filtered"), "\\.laz$", full.names = TRUE), las_dir)
-run_treeqsm(file.path(root, "TreeQSM"), file.path(proc, "TreeQSM"), las_dir, matlab)
+xyz_dir <- file.path(trees, "filtered_xyz")
+filtered <- sort(list.files(file.path(trees, "filtered"), "\\.laz$", full.names = TRUE))
+las_to_xyz(filtered, xyz_dir)
+run_treeqsm(file.path(root, "TreeQSM"), file.path(proc, "TreeQSM"), xyz_dir, matlab, workers)
 treeqsm <- compile_treeqsm(file.path(proc, "TreeQSM"))
-itsme <- itsme_metrics(sort(list.files(las_dir, "\\.las$", full.names = TRUE)), list.files(file.path(proc, "TreeQSM"), "\\.mat$", full.names = TRUE),
+itsme <- itsme_metrics(filtered, list.files(file.path(proc, "TreeQSM"), "\\.mat$", full.names = TRUE),
   file.path(proc, "ITSMe"), plot = FALSE, r2 = 0.01, slice_thickness = 0.1)
 ```
 
 AdTree reconstructs the same trees; lidUrb derives the QSM metrics.
 
 ```{r}
-las_to_xyz(list.files(las_dir, "\\.las$", full.names = TRUE), file.path(trees, "filtered_xyz"))
-run_adtree(adtree, file.path(trees, "filtered_xyz"), file.path(proc, "AdTree/meshes"))
+run_adtree(adtree, xyz_dir, file.path(proc, "AdTree/meshes"))
 adt <- adtree_metrics(list.files(file.path(proc, "AdTree/meshes"), "branches.*\\.obj$", full.names = TRUE), file.path(proc, "AdTree"))
 ```
 
 ## Crown, stem and branch metrics
 
 ```{r}
-dir.create(file.path(proc, "crown_metrics"), showWarnings = FALSE); dir.create(file.path(proc, "stem_metrics"), showWarnings = FALSE)
-crown <- crown_metrics_mls(sort(list.files(file.path(trees, "filtered"), "\\.laz$", full.names = TRUE)), file.path(proc, "crown_metrics"), plot = FALSE)
+crown <- crown_metrics_mls(filtered, file.path(proc, "crown_metrics"), plot = FALSE)
 stem <- stem_branch_metrics(sort(list.files(file.path(trees, "segmented"), "\\.laz$", full.names = TRUE)), file.path(proc, "stem_metrics"), n_slices = 12)
 ```
 
 ## Tree database
 
 ```{r}
-rd <- function(f) if (file.exists(f)) mutate(read.csv2(f), id = as.character(id)) else data.frame(id = character())
+rd <- function(f) if (file.exists(f)) mutate(read.csv2(f, check.names = FALSE), id = as.character(id)) else data.frame(id = character())
 m <- st_as_sf(mutate(read.csv2(file.path(trees, "raw/tree_location.csv")), id = as.character(id)), coords = c("X", "Y"), crs = st_crs(readLAScatalog(cloud)))
 for (f in file.path(proc, c("TreeQSM/TreeQSM.csv", "ITSMe/ITSMe+TreeQSM.csv", "AdTree/AdTree.csv", "crown_metrics/crown_metrics.csv", "stem_metrics/stem_branch_metrics.csv"))) m <- left_join(m, rd(f), by = "id")
 dir.create(db, recursive = TRUE, showWarnings = FALSE)
@@ -135,6 +133,8 @@ write.csv2(st_drop_geometry(m), file.path(db, "metrics_MLS.csv"), row.names = FA
 ```
 
 ## Intersection with experimental plots (optional)
+
+Requires a polygon layer of the experimental plots (`data/plots.gpkg`, not part of the test dataset) with a single attribute, the plot identifier.
 
 ```{r eval=FALSE}
 plots <- st_read(file.path(root, "data/plots.gpkg")); names(plots) <- c("plot", "geom"); st_geometry(plots) <- "geom"

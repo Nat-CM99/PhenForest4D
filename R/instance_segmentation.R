@@ -1,3 +1,10 @@
+#' Save a 3D snapshot of a point cloud to PNG
+#' @param las LAS object.
+#' @param path Output PNG file.
+#' @param color Attribute used to color the points.
+#' @param rot_m Optional 4 x 4 rgl rotation matrix (`userMatrix`) defining the view; NULL keeps the default view.
+#' @param window rgl window rectangle (left, top, right, bottom) in pixels.
+#' @param ... Further arguments passed to `lidR::plot()` (e.g. `pal`).
 snapshot_las <- function(las, path, color = "TreeID", rot_m = NULL, window = c(100, 100, 1200, 1000), ...) {
   plot(las, color = color, size = 0.5, bg = "white", ...)
   if (!is.null(rot_m)) rgl::par3d(userMatrix = rot_m)
@@ -6,9 +13,23 @@ snapshot_las <- function(las, path, color = "TreeID", rot_m = NULL, window = c(1
   rgl::close3d()
 }
 
+#' Match the CRS of a vector layer to a point cloud
+#'
+#' Reprojects `x` to the CRS of `ref`; if `ref` has no CRS (e.g. local coordinates), the CRS of `x` is removed instead.
+#' @param x sf object.
+#' @param ref LAS, LAScatalog or sf object used as reference.
+match_crs <- function(x, ref) if (is.na(st_crs(ref))) st_set_crs(x, NA) else st_transform(x, st_crs(ref))
+
+#' Clip planting rows from a normalized point cloud
+#' @param ctg Height-normalized LAScatalog.
+#' @param rows sf polygons, one per planting row.
+#' @param out Output folder; files are named `row_<i><ext>`.
+#' @param ext Output file extension (".laz" or ".las").
+#' @param plot If TRUE, saves a snapshot of each row colored by classification.
+#' @param rot_m Optional rgl rotation matrix for the snapshots (see `snapshot_las`).
 clip_planting_rows <- function(ctg, rows, out, ext = ".laz", plot = FALSE, rot_m = NULL) {
   dir.create(out, recursive = TRUE, showWarnings = FALSE)
-  rows <- st_transform(rows, st_crs(ctg))
+  rows <- match_crs(rows, ctg)
   for (i in seq_len(nrow(rows))) tryCatch({
     las <- filter_poi(clip_roi(ctg, rows[i, ]), Z >= 0)
     writeLAS(las, file.path(out, paste0("row_", i, ext)))
@@ -16,6 +37,11 @@ clip_planting_rows <- function(ctg, rows, out, ext = ".laz", plot = FALSE, rot_m
   }, error = function(e) warning(sprintf("Row %d: %s", i, e$message)))
 }
 
+#' Run 3DFin (command-line interface) on each planting row
+#' @param files Point cloud files, one per row.
+#' @param out Output folder for the 3DFin results.
+#' @param params_file 3DFin parameter file (`3DFinconfig.ini`).
+#' @param fin_cmd 3DFin executable (see `docs/install_3DFin.md`).
 run_3dfin <- function(files, out, params_file, fin_cmd = "3DFin") {
   dir.create(out, recursive = TRUE, showWarnings = FALSE)
   old <- Sys.getenv("PYTHONIOENCODING"); Sys.setenv(PYTHONIOENCODING = "utf-8"); on.exit(Sys.setenv(PYTHONIOENCODING = old))
@@ -25,6 +51,9 @@ run_3dfin <- function(files, out, params_file, fin_cmd = "3DFin") {
   }
 }
 
+#' Read the 3DFin tree table (`dbh_and_heights*.txt`)
+#' @param files 3DFin text outputs.
+#' @return data.frame with total height `ht` (m), `dbh` (cm) and stem position `X`, `Y`; trees with DBH = 0 are dropped.
 read_3dfin_results <- function(files) {
   do.call(rbind, lapply(files, function(f) {
     l <- readLines(f); l <- l[l != ""]
@@ -34,6 +63,22 @@ read_3dfin_results <- function(files) {
   }))
 }
 
+#' Post-segmentation filters for the 3DFin instance segmentation
+#'
+#' Applied to each row: ground removal and deduplication, merging of segments whose centroids are closer than `min_dist`
+#' (Euclidean distance), removal of points above the first vertical gap in the height histogram (vertical continuity),
+#' and removal of segments that are too sparse (relative density) or too short (relative size).
+#' @param files 3DFin segmented clouds (`*tree_ID_dist_axes*.las`), one per row; the row number is read from `row_<n>` in the file name.
+#' @param out Output folder for the individual trees (`tree_<id>.laz`), `tree_location.csv` and `plots/`.
+#' @param global_id Offset added to the tree labels so that IDs are unique across rows.
+#' @param rot_m Optional rgl rotation matrix for the row snapshots.
+#' @param min_dist Maximum horizontal distance (m) between segment centroids for them to be merged into one tree.
+#' @param min_density Fraction of the tree points; 0.5 m height bins with fewer points are gaps, and points above the first internal gap are removed.
+#' @param rel_density Minimum ratio between the number of points of a tree and the mean point density of its row (points m-2).
+#' @param min_height Minimum vertical extent (m) of a tree.
+#' @param id_col Tree ID attribute written by 3DFin.
+#' @param plot_rows,plot_trees If TRUE, save snapshots of each row (before and after merging) and of each kept tree.
+#' @return data.frame with the position (`X`, `Y`), `id` and `row` of each kept tree (invisibly).
 refine_instance_segmentation <- function(files, out, global_id = 0, rot_m = NULL, min_dist = 1.15, min_density = 0.001, rel_density = 2, min_height = 3.5,
                                          id_col = "tree_ID", plot_rows = FALSE, plot_trees = FALSE) {
   out_p <- file.path(out, "plots"); dir.create(out_p, recursive = TRUE, showWarnings = FALSE)
@@ -72,14 +117,22 @@ refine_instance_segmentation <- function(files, out, global_id = 0, rot_m = NULL
         if (plot_trees) snapshot_las(tree, file.path(out_p, paste0("tree_", id, ".png")), "Z")
         writeLAS(tree, file.path(out, paste0("tree_", id, ".laz")))
         loc <- rbind(loc, data.frame(X = mean(tree$X), Y = mean(tree$Y), id = id, row = row))
-        write.csv2(loc, file.path(out, "tree_location.csv"), row.names = FALSE)
       }
     }
     global_id <- max(ids)
   })
+  write.csv2(loc, file.path(out, "tree_location.csv"), row.names = FALSE)
   invisible(loc)
 }
 
+#' Individual-tree segmentation of UAS-LiDAR data (LMF treetops + silva2016)
+#' @param ctg Height-normalized LAS or LAScatalog.
+#' @param chm Canopy height model (SpatRaster).
+#' @param ws Window size of the local maximum filter: a number (m) or a function of height (see `lidR::lmf`).
+#' @param max_cr_factor Maximum crown radius as a fraction of tree height (`lidR::silva2016`).
+#' @param exclusion Pixels below this fraction of the treetop height are excluded from the crown (`lidR::silva2016`).
+#' @param out Output folder for `ttops.gpkg` and, for a catalog, the segmented tiles (`tiles/`).
+#' @return Segmented LAS, or LAScatalog of the segmented tiles, with the `treeID` attribute.
 segment_trees_silva2016 <- function(ctg, chm, ws, max_cr_factor, exclusion, out) {
   dir.create(out, recursive = TRUE, showWarnings = FALSE)
   ttops <- locate_trees(ctg, lmf(ws)); ttops$treeID <- seq_len(nrow(ttops))

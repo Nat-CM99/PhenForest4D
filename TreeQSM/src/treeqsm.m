@@ -31,6 +31,9 @@ function QSM = treeqsm(P,inputs,resultsPath)
 % P                 (Filtered) point cloud, (m_points x 3)-matrix, the rows
 %                       give the coordinates of the points.
 %
+% resultsPath       Output folder of the .mat and .txt files (optional,
+%                       default 'results'). Added for PhenForest4D.
+%
 % inputs            Structure field defining reconstruction parameters.
 %                       Created with the "create_input.m" script. Contains 
 %                       the following main fields:
@@ -225,6 +228,7 @@ function QSM = treeqsm(P,inputs,resultsPath)
 
 
 %% Code starts -->
+if nargin < 3, resultsPath = 'results'; end
 Time = zeros(11,1); % Save computation times for modelling steps
 Date = zeros(2,6); % Starting and stopping dates of the computation
 Date(1,:) = clock;

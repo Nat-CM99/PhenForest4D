@@ -15,6 +15,8 @@
 
 function save_model_text(QSM,savename,resultsPath)
 
+% Modified for PhenForest4D: added the output folder argument resultsPath.
+
 % ---------------------------------------------------------------------
 % SAVE_MODEL_TEXT.M       Saves QSM (cylinder, branch, treedata) into text
 %                           files
@@ -98,19 +100,9 @@ TreeData = change_precision(TreeData); % use less decimals
 NamesD = string(Names);
 
 %% Save the data as text-files
-str = [fullfile(resultsPath),savename,'.txt'];
-fid = fopen(str, 'wt');
-fprintf(fid, [repmat('%s\t', 1, size(NamesC,2)-1) '%s\n'], NamesC.');
-fprintf(fid, [repmat('%g\t', 1, size(CylData,2)-1) '%g\n'], CylData.');
-fclose(fid);
-
-str = [fullfile(resultsPath),savename,'.txt'];
-fid = fopen(str, 'wt');
-fprintf(fid, [repmat('%s\t', 1, size(NamesB,2)-1) '%s\n'], NamesB.');
-fprintf(fid, [repmat('%g\t', 1, size(BranchData,2)-1) '%g\n'], BranchData.');
-fclose(fid);
-
-str = [fullfile(resultsPath),savename,'.txt'];
+% Modified for PhenForest4D: only the tree attributes are written, to
+% <resultsPath>/<savename>.txt (cylinder and branch data are kept in the .mat file)
+str = fullfile(resultsPath,[savename,'.txt']);
 fid = fopen(str, 'wt');
 NamesD(:,2) = TreeData;
 fprintf(fid,'%s\t %g\n',NamesD.');

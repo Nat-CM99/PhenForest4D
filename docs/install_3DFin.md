@@ -12,7 +12,7 @@ The MLS pipeline calls 3DFin from the command line (`3DFin cli`) through its Pyt
    python -m venv C:\envs\3DFin
    C:\envs\3DFin\Scripts\activate
    ```
-2. Install 3DFin (version 0.5.0, the closest to the one used in the article):
+2. Install 3DFin 0.5.0:
    ```
    pip install 3DFin==0.5.0
    ```

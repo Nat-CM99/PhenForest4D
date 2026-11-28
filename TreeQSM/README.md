@@ -1,5 +1,12 @@
 # TreeQSM
 
+> **Modified copy used by PhenForest4D.** Original: https://github.com/InverseTampere/TreeQSM (version 2.4.1, © Pasi Raumonen, GPL-3.0). Changes:
+> - `src/treeqsm.m`: optional third argument `resultsPath`, the output folder of the `.mat` and `.txt` files (default `results`).
+> - `src/tools/save_model_text.m`: takes `resultsPath` and writes only the tree attributes to `<resultsPath>/<name>.txt` (cylinder and branch data remain in the `.mat` file).
+> - Added `run_treeqsm.m` (batch reconstruction of `.xyz` files, called by `02_MLS_pipeline.Rmd`), `setup_treeqsm.m` (adds `src` to the MATLAB path) and `example_QSM.png` (example output).
+>
+> The rest of this file is the original README.
+
 **Version 2.4.1**
 **Reconstruction of quantitative structure models for trees from point cloud data**
 
