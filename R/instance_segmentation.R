@@ -43,12 +43,15 @@ clip_planting_rows <- function(ctg, rows, out, ext = ".laz", plot = FALSE, rot_m
 #' @param params_file 3DFin parameter file (`3DFinconfig.ini`).
 #' @param fin_cmd 3DFin executable (see `docs/install_3DFin.md`).
 run_3dfin <- function(files, out, params_file, fin_cmd = "3DFin") {
+  if (!nzchar(Sys.which(fin_cmd))) stop("3DFin executable not found: ", fin_cmd, ". Set fin_cmd (docs/install_3DFin.md).")
   dir.create(out, recursive = TRUE, showWarnings = FALSE)
   old <- Sys.getenv("PYTHONIOENCODING"); Sys.setenv(PYTHONIOENCODING = "utf-8"); on.exit(Sys.setenv(PYTHONIOENCODING = old))
-  for (f in files) {
+  ok <- vapply(files, function(f) {
     s <- system2(fin_cmd, c("cli", shQuote(normalizePath(f)), shQuote(normalizePath(out)), shQuote(normalizePath(params_file)), "--normalize", "--export_txt"))
     if (s != 0) warning("3DFin failed: ", basename(f)) else message("3DFin: ", basename(f))
-  }
+    s == 0
+  }, TRUE)
+  if (!any(ok)) stop("3DFin failed on all files")
 }
 
 #' Read the 3DFin tree table (`dbh_and_heights*.txt`)

@@ -18,10 +18,11 @@ Download: https://drive.google.com/drive/folders/1Vufd0jYseJBuL0fNt3iprlHt1-q8Wr
 MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset of the trial, in local coordinates (no CRS)
 
 ## Requirements
-- R (tested with 4.6.1). Packages are installed and loaded with `pacman` in the setup chunk of each pipeline. rLiDAR depends on the archived package `rgeos` (see "Packages and functions" in the LiDAR pipelines).
+- R (tested with 4.6.1).
+- Python 3.9.
+- TreeQSM runs in MATLAB with the Statistics and Machine Learning Toolbox (`docs/install_TreeQSM.md`).
 - 3DFin Python package (`docs/install_3DFin.md`).
 - FSCT via ForestClassR, which creates its own Python environment on first use (`ForestClassR::setup_env("ForestClassR")`).
-- MATLAB with the Statistics and Machine Learning Toolbox (`docs/install_TreeQSM.md`).
 - AdTree executable in `AdTree/bin/` (`docs/install_AdTree.md`).
 
 ## Usage

@@ -11,6 +11,7 @@ tree_id <- function(f) stringr::str_extract(basename(f), "\\d+")
 #' @param matlab MATLAB executable.
 #' @param workers Number of parallel MATLAB sessions.
 run_treeqsm <- function(treeqsm_path, results_path, xyz_path, matlab = "matlab", workers = 4) {
+  if (!nzchar(Sys.which(matlab))) stop("MATLAB executable not found: ", matlab, ". Set matlab (docs/install_TreeQSM.md).")
   p <- function(x) normalizePath(x, winslash = "/")
   dir.create(results_path, recursive = TRUE, showWarnings = FALSE)
   f <- list.files(xyz_path, "\\.xyz$"); n <- min(workers, length(f)); if (!n) stop("No .xyz files in ", xyz_path)
@@ -18,7 +19,9 @@ run_treeqsm <- function(treeqsm_path, results_path, xyz_path, matlab = "matlab",
     p(treeqsm_path), p(treeqsm_path), p(results_path), p(xyz_path), paste0("'", b, "'", collapse = ",")), "")
   args <- lapply(seq_len(n), function(i) c("-batch", shQuote(cmd[i], type = "cmd"), "-logfile", shQuote(file.path(p(results_path), paste0("matlab_", i, ".log")), type = "cmd")))
   cl <- parallel::makeCluster(n); on.exit(parallel::stopCluster(cl))
-  invisible(parallel::parLapply(cl, args, function(a, m) system2(m, a), m = matlab))
+  s <- unlist(parallel::parLapply(cl, args, function(a, m) system2(m, a), m = matlab))
+  if (any(s != 0)) warning("MATLAB failed in ", sum(s != 0), " of ", n, " sessions; see matlab_*.log in ", results_path)
+  if (!length(list.files(results_path, "\\.mat$"))) stop("TreeQSM produced no models; see matlab_*.log in ", results_path)
 }
 
 #' Compile the TreeQSM tree attributes into one table
