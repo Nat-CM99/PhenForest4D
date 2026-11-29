@@ -14,8 +14,7 @@ Open-source pipeline that integrates LiDAR (UAS-LiDAR and MLS) and spectral (RGB
 | `docs/output_metrics.md` | Description and units of every output column |
 
 ## Test dataset
-Download: https://drive.google.com/drive/folders/1Vufd0jYseJBuL0fNt3iprlHt1-q8WreN?usp=sharing
-MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset of the trial, in local coordinates (no CRS)
+Included in `data/` (20 MB): MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset
 
 ## Requirements
 - R (tested with 4.6.1).
@@ -26,7 +25,7 @@ MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset of the trial, in local c
 - AdTree executable in `AdTree/bin/` (`docs/install_AdTree.md`).
 
 ## Usage
-1. Clone the repository and extract the test dataset into `data/`.
+1. Clone the repository (the test dataset comes with it, in `data/`).
 2. Set the repository folder as the working directory and run `01_UAS-LiDAR_pipeline.Rmd`, then `02_MLS_pipeline.Rmd`. Paths and parameters are set in the "Paths and parameters" chunk of each pipeline; outputs go to `01_preprocessing/`, `02_processing/` and `03_databases/`. Chunks marked `eval=FALSE` are optional (parameter tests, raster summaries, intersection with experimental plots).
 3. Spectral data (not included in the test dataset): set the orthomosaics and the grid polygons in `03_Spectral_pipeline.Rmd`. Multispectral bands are expected as digital numbers (scale 65535); the blue band for SIPI is taken from the RGB orthomosaic, resampled to the multispectral grid.
 
