@@ -14,19 +14,19 @@ Open-source pipeline that integrates LiDAR (UAS-LiDAR and MLS) and spectral (RGB
 | `docs/output_metrics.md` | Description and units of every output column |
 
 ## Test dataset
-Included in `data/` (20 MB): MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset
+Included in `data/` (20 MB): MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset.
 
 ## Requirements
-- R (tested with 4.6.1).
-- Python 3.9.
-- TreeQSM runs in MATLAB with the Statistics and Machine Learning Toolbox (`docs/install_TreeQSM.md`).
-- 3DFin Python package (`docs/install_3DFin.md`).
-- FSCT via ForestClassR, which creates its own Python environment on first use (`ForestClassR::setup_env("ForestClassR")`).
+- R (tested with 4.6.1);
+- Python 3.9;
+- TreeQSM runs in MATLAB with the Statistics and Machine Learning Toolbox (`docs/install_TreeQSM.md`);
+- 3DFin Python package (`docs/install_3DFin.md`);
+- FSCT via ForestClassR, which creates its own Python environment on first use (`ForestClassR::setup_env("ForestClassR")`);
 - AdTree executable in `AdTree/bin/` (`docs/install_AdTree.md`).
 
 ## Usage
-1. Clone the repository (the test dataset comes with it, in `data/`).
-2. Set the repository folder as the working directory and run `01_UAS-LiDAR_pipeline.Rmd`, then `02_MLS_pipeline.Rmd`. Paths and parameters are set in the "Paths and parameters" chunk of each pipeline; outputs go to `01_preprocessing/`, `02_processing/` and `03_databases/`. Chunks marked `eval=FALSE` are optional (parameter tests, raster summaries, intersection with experimental plots).
+1. Clone the repository (the test dataset comes with it, in `data/`);
+2. Set the repository folder as the working directory and run `01_UAS-LiDAR_pipeline.Rmd`, then `02_MLS_pipeline.Rmd`. Paths and parameters are set in the "Paths and parameters" chunk of each pipeline; outputs go to `01_preprocessing/`, `02_processing/` and `03_databases/`. Chunks marked `eval=FALSE` are optional (parameter tests, raster summaries, intersection with experimental plots);
 3. Spectral data (not included in the test dataset): set the orthomosaics and the grid polygons in `03_Spectral_pipeline.Rmd`. Multispectral bands are expected as digital numbers (scale 65535); the blue band for SIPI is taken from the RGB orthomosaic, resampled to the multispectral grid.
 
 ## License
