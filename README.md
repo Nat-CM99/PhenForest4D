@@ -14,7 +14,7 @@ Open-source pipeline that integrates LiDAR (UAS-LiDAR and MLS) and spectral (RGB
 | `docs/output_metrics.md` | Description and units of every output column |
 
 ## Test dataset
-Included in `data/` (20 MB): MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset.
+`data/` (20 MB): MLS and UAS-LiDAR point clouds of a 10 m × 10 m subset.
 
 ## Requirements
 - R (tested with 4.6.1);
